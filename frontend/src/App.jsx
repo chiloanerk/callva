@@ -27,11 +27,28 @@ function App() {
   const [error, setError] = useState('')
   const [isRecording, setIsRecording] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
+  const [autoSpeak, setAutoSpeak] = useState(true)
+  const [isSpeaking, setIsSpeaking] = useState(false)
 
   const mediaRecorderRef = useRef(null)
+  const mediaStreamRef = useRef(null)
+  const recordingStartRef = useRef(0)
+  const shouldProcessRecordingRef = useRef(true)
   const chunksRef = useRef([])
+  const MIN_RECORDING_MS = 500
 
   const sourceCount = useMemo(() => sources.length, [sources])
+
+  function speakText(text) {
+    if (!text || !window.speechSynthesis) return
+    window.speechSynthesis.cancel()
+    const utterance = new SpeechSynthesisUtterance(text)
+    utterance.rate = profile.speechRate || 1
+    utterance.onend = () => setIsSpeaking(false)
+    utterance.onerror = () => setIsSpeaking(false)
+    setIsSpeaking(true)
+    window.speechSynthesis.speak(utterance)
+  }
 
   useEffect(() => {
     Promise.all([api.getProfile(), api.listSources(), api.listLogs()])
@@ -88,6 +105,9 @@ function App() {
       const res = await api.runTurn({ sessionId, userText: text })
       setTranscript(res.transcript)
       setAgentReply(res)
+      if (autoSpeak && !res.escalate) {
+        speakText(res.assistantText)
+      }
       await refreshLogs()
       if (res.escalate && res.handoffSummary) {
         await api.handoffSimulate({
@@ -112,6 +132,7 @@ function App() {
   }
 
   async function startRecording() {
+    if (isLoading || isRecording) return
     setError('')
     if (!navigator.mediaDevices?.getUserMedia) {
       setError('Your browser does not support microphone capture')
@@ -119,15 +140,23 @@ function App() {
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      const mediaRecorder = new MediaRecorder(stream)
+      mediaStreamRef.current = stream
+      const preferredMimeTypes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4']
+      const mimeType = preferredMimeTypes.find((type) => MediaRecorder.isTypeSupported(type))
+      const mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
       chunksRef.current = []
+      shouldProcessRecordingRef.current = true
       mediaRecorder.ondataavailable = (e) => {
         if (e.data.size > 0) chunksRef.current.push(e.data)
       }
       mediaRecorder.onstop = async () => {
-        const blob = new Blob(chunksRef.current, { type: 'audio/webm' })
-        stream.getTracks().forEach((t) => t.stop())
-        if (!blob.size) return
+        setIsRecording(false)
+        const trackSource = mediaStreamRef.current || stream
+        trackSource.getTracks().forEach((t) => t.stop())
+        mediaStreamRef.current = null
+        const blobType = mimeType || 'audio/webm'
+        const blob = new Blob(chunksRef.current, { type: blobType })
+        if (!blob.size || !shouldProcessRecordingRef.current) return
         try {
           setIsLoading(true)
           const { transcript: text } = await api.transcribe(blob)
@@ -141,6 +170,7 @@ function App() {
       }
 
       mediaRecorderRef.current = mediaRecorder
+      recordingStartRef.current = Date.now()
       mediaRecorder.start()
       setIsRecording(true)
     } catch (e) {
@@ -150,8 +180,12 @@ function App() {
 
   function stopRecording() {
     if (!mediaRecorderRef.current || mediaRecorderRef.current.state === 'inactive') return
+    const elapsed = Date.now() - recordingStartRef.current
+    if (elapsed < MIN_RECORDING_MS) {
+      shouldProcessRecordingRef.current = false
+      setError('Hold the button a little longer so speech can be captured.')
+    }
     mediaRecorderRef.current.stop()
-    setIsRecording(false)
   }
 
   return (
@@ -200,8 +234,13 @@ function App() {
         <section className="card wide">
           <h2>PTT Console</h2>
           <div className="row">
-            <button onMouseDown={startRecording} onMouseUp={stopRecording} onTouchStart={startRecording} onTouchEnd={stopRecording} className={isRecording ? 'danger' : ''}>
-              {isRecording ? 'Recording... release to send' : 'Hold to Talk'}
+            <button
+              type="button"
+              onClick={isRecording ? stopRecording : startRecording}
+              className={isRecording ? 'danger' : ''}
+              disabled={isLoading}
+            >
+              {isRecording ? 'Stop & Send' : 'Start Recording'}
             </button>
             <span>{isLoading ? 'Working...' : 'Idle'}</span>
           </div>
@@ -219,6 +258,19 @@ function App() {
             <div className="reply">
               <h3>Agent Reply</h3>
               <p>{agentReply.assistantText}</p>
+              <div className="row">
+                <button type="button" onClick={() => speakText(agentReply.assistantText)} disabled={isSpeaking}>
+                  {isSpeaking ? 'Speaking...' : 'Speak Reply'}
+                </button>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <input
+                    type="checkbox"
+                    checked={autoSpeak}
+                    onChange={(e) => setAutoSpeak(e.target.checked)}
+                  />
+                  Auto speak
+                </label>
+              </div>
               <p><strong>Confidence:</strong> {agentReply.confidence.toFixed(2)} • <strong>Escalate:</strong> {String(agentReply.escalate)}</p>
               {agentReply.handoffSummary && <p><strong>Handoff Summary:</strong> {agentReply.handoffSummary}</p>}
               <h4>Retrieved Sources</h4>
