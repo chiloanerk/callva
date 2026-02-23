@@ -1,0 +1,47 @@
+# macOS
+.DS_Store
+
+# IDE
+.idea/
+.vscode/
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Scala / sbt / JVM build outputs
+backend/target/
+backend/project/target/
+backend/project/project/
+backend/.bloop/
+backend/.metals/
+backend/.scala-build/
+backend/.sbt/
+backend/.ivy2/
+backend/.coursier/
+backend/.home/
+
+# Runtime artifacts
+backend/data/*.db
+backend/data/*.sqlite
+backend/data/*.sqlite3
+backend/*.log
+backend/logs/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Test artifacts
+backend/target/test-*.db
+backend/target/test-reports/
+
+# Misc temp files
+*.tmp
+*.swp
+*.swo
+
+# Local planning notes (do not commit)
+PROJECT_PLAN.md
