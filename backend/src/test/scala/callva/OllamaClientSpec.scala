@@ -34,4 +34,21 @@ class OllamaClientSpec extends FunSuite {
 
     assertEquals(OllamaClient.parseDecisionFromChatBody(body), None)
   }
+
+  test("parseDecisionFromChatBody extracts embedded json from mixed text") {
+    val body =
+      """
+        |{
+        |  "message": {
+        |    "role": "assistant",
+        |    "content": "Sure. {\"answer\":\"Teeth cleaning removes plaque and tartar.\",\"confidence\":\"0,91\",\"escalate\":\"false\",\"handoff_summary\":\"\"}"
+        |  }
+        |}
+        |""".stripMargin
+
+    val parsed = OllamaClient.parseDecisionFromChatBody(body)
+    assert(parsed.nonEmpty)
+    assertEquals(parsed.get.escalate, false)
+    assertEquals(parsed.get.confidence, 0.91)
+  }
 }

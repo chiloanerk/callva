@@ -12,6 +12,7 @@ final case class AppConfig(
     sttCommand: String,
     sttModel: String,
     sttTimeoutSeconds: Int,
+    audioServiceBaseUrl: String,
     ttsMode: String,
     corsOrigin: String
 )
@@ -30,6 +31,7 @@ object AppConfig {
       sttCommand = read("STT_COMMAND", "python3 scripts/stt_faster_whisper.py --input {input}"),
       sttModel = read("STT_MODEL", "small"),
       sttTimeoutSeconds = readInt("STT_TIMEOUT_SECONDS", 45),
+      audioServiceBaseUrl = read("AUDIO_SERVICE_BASE_URL", "http://localhost:8090"),
       ttsMode = read("TTS_MODE", "macos_say"),
       corsOrigin = read("CORS_ORIGIN", "http://localhost:5173")
     )

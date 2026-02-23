@@ -4,7 +4,7 @@ import cats.effect.IO
 import callva.config.AppConfig
 import callva.db.Database
 import callva.model.*
-import callva.service.{AgentService, KbService, OllamaClient, OllamaDebug, SttService}
+import callva.service.{AgentService, KbService, OllamaClient, OllamaDebug, SttService, TtsService}
 import io.circe.Encoder
 import io.circe.generic.semiauto.deriveEncoder
 import io.circe.syntax.*
@@ -26,19 +26,21 @@ final case class HealthResponse(
     ollamaModel: String,
     sttMode: String,
     sttTimeoutSeconds: Int,
+    audioServiceBaseUrl: String,
     ttsMode: String
 )
 object HealthResponse {
   given Encoder[HealthResponse] = deriveEncoder
 }
 
-final class ApiRoutes(config: AppConfig, db: Database, kb: KbService, agent: AgentService, ollama: OllamaClient, stt: SttService) {
+final class ApiRoutes(config: AppConfig, db: Database, kb: KbService, agent: AgentService, ollama: OllamaClient, stt: SttService, tts: TtsService) {
   private val logger = LoggerFactory.getLogger(getClass)
 
   given EntityDecoder[IO, UpsertProfileRequest] = jsonOf
   given EntityDecoder[IO, TextSourceRequest] = jsonOf
   given EntityDecoder[IO, AgentTurnRequest] = jsonOf
   given EntityDecoder[IO, HandoffRequest] = jsonOf
+  given EntityDecoder[IO, SpeakRequest] = jsonOf
 
   given EntityEncoder[IO, BusinessProfile] = jsonEncoderOf
   given EntityEncoder[IO, AgentTurnResponse] = jsonEncoderOf
@@ -59,6 +61,7 @@ final class ApiRoutes(config: AppConfig, db: Database, kb: KbService, agent: Age
           ollamaModel = config.ollamaModel,
           sttMode = config.sttMode,
           sttTimeoutSeconds = config.sttTimeoutSeconds,
+          audioServiceBaseUrl = config.audioServiceBaseUrl,
           ttsMode = config.ttsMode
         )
       )
@@ -120,6 +123,17 @@ final class ApiRoutes(config: AppConfig, db: Database, kb: KbService, agent: Age
                     logger.warn(s"transcribe_failed error=$err")
                     InternalServerError(s"Failed to transcribe audio via STT service: $err")
                 }).guarantee(IO.blocking(Files.deleteIfExists(tmpPath)).void)
+        }
+      }
+
+    case req @ POST -> Root / "api" / "agent" / "speak" =>
+      req.as[SpeakRequest].flatMap { in =>
+        tts.synthesize(in.text, in.voicePrompt).flatMap {
+          case Right(audioBytes) =>
+            Ok(audioBytes, Header.Raw(org.typelevel.ci.CIString("Content-Type"), "audio/wav"))
+          case Left(err) =>
+            logger.warn(s"speak_failed error=$err")
+            InternalServerError(s"TTS failed: $err")
         }
       }
 

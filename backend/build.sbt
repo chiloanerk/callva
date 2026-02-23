@@ -5,6 +5,7 @@ ThisBuild / organization := "com.callva"
 lazy val root = (project in file("."))
   .settings(
     name := "callva-backend",
+    Compile / run / fork := true,
     libraryDependencies ++= Seq(
       "org.typelevel" %% "cats-effect" % "3.5.4",
       "org.http4s" %% "http4s-ember-server" % "0.23.30",

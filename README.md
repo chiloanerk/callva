@@ -7,6 +7,7 @@ Generic SMB voice-agent prototype with strict KB-grounded responses.
 - Frontend: Vite + React (`/frontend`)
 - Reasoning: Ollama (`LFM2.5-1.2B-Instruct-GGUF`)
 - STT: faster-whisper (Python script invoked by backend)
+- Optional speech server: `audio-service` (LFM2.5-Audio over FastAPI)
 
 ## Configuration
 - Copy defaults from `.env.example`.
@@ -18,6 +19,13 @@ Generic SMB voice-agent prototype with strict KB-grounded responses.
 ```bash
 cd /Users/rele/work/projects/callva/backend
 sbt run
+```
+
+## Run Audio Service (LFM2.5-Audio)
+```bash
+cd /Users/rele/work/projects/callva/audio-service
+uv sync
+uv run uvicorn service.server:app --host 0.0.0.0 --port 8090
 ```
 
 ## Run Frontend

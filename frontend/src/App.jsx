@@ -35,20 +35,40 @@ function App() {
   const recordingStartRef = useRef(0)
   const shouldProcessRecordingRef = useRef(true)
   const chunksRef = useRef([])
+  const audioPlayerRef = useRef(null)
+  const currentAudioUrlRef = useRef(null)
   const MIN_RECORDING_MS = 500
 
   const sourceCount = useMemo(() => sources.length, [sources])
 
-  function speakText(text) {
-    if (!text || !window.speechSynthesis) return
-    window.speechSynthesis.cancel()
-    const utterance = new SpeechSynthesisUtterance(text)
-    utterance.rate = profile.speechRate || 1
-    utterance.onend = () => setIsSpeaking(false)
-    utterance.onerror = () => setIsSpeaking(false)
-    setIsSpeaking(true)
-    window.speechSynthesis.speak(utterance)
+  async function speakText(text) {
+    if (!text) return
+    try {
+      setIsSpeaking(true)
+      const voicePrompt = profile.voice?.trim()
+        ? `Perform TTS. Use the ${profile.voice} voice.`
+        : undefined
+      const blob = await api.speak({ text, voicePrompt })
+      if (currentAudioUrlRef.current) URL.revokeObjectURL(currentAudioUrlRef.current)
+      const url = URL.createObjectURL(blob)
+      currentAudioUrlRef.current = url
+      const audio = audioPlayerRef.current
+      if (audio) {
+        audio.src = url
+        audio.playbackRate = profile.speechRate || 1
+        await audio.play()
+      }
+    } catch (err) {
+      setError(`TTS failed: ${err.message}`)
+      setIsSpeaking(false)
+    }
   }
+
+  useEffect(() => {
+    return () => {
+      if (currentAudioUrlRef.current) URL.revokeObjectURL(currentAudioUrlRef.current)
+    }
+  }, [])
 
   useEffect(() => {
     Promise.all([api.getProfile(), api.listSources(), api.listLogs()])
@@ -105,10 +125,10 @@ function App() {
       const res = await api.runTurn({ sessionId, userText: text })
       setTranscript(res.transcript)
       setAgentReply(res)
-      if (autoSpeak && !res.escalate) {
-        speakText(res.assistantText)
-      }
       await refreshLogs()
+      if (autoSpeak && !res.escalate) {
+        await speakText(res.assistantText)
+      }
       if (res.escalate && res.handoffSummary) {
         await api.handoffSimulate({
           sessionId,
@@ -271,6 +291,7 @@ function App() {
                   Auto speak
                 </label>
               </div>
+              <audio ref={audioPlayerRef} onEnded={() => setIsSpeaking(false)} onError={() => setIsSpeaking(false)} hidden />
               <p><strong>Confidence:</strong> {agentReply.confidence.toFixed(2)} • <strong>Escalate:</strong> {String(agentReply.escalate)}</p>
               {agentReply.handoffSummary && <p><strong>Handoff Summary:</strong> {agentReply.handoffSummary}</p>}
               <h4>Retrieved Sources</h4>

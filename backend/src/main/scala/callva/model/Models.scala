@@ -107,3 +107,9 @@ object TranscribeResponse {
   given Encoder[TranscribeResponse] = deriveEncoder
   given Decoder[TranscribeResponse] = deriveDecoder
 }
+
+final case class SpeakRequest(text: String, voicePrompt: Option[String] = None)
+object SpeakRequest {
+  given Encoder[SpeakRequest] = deriveEncoder
+  given Decoder[SpeakRequest] = deriveDecoder
+}

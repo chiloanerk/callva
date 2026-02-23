@@ -45,6 +45,12 @@ backend/target/test-reports/
 *.tmp
 *.swp
 *.swo
+.pycache/
+**/__pycache__/
+
+# Audio service local artifacts
+audio-service/.venv/
+audio-service/generated-audio/
 
 # Local planning notes (do not commit)
 PROJECT_PLAN.md

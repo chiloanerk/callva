@@ -2,29 +2,76 @@ package callva.service
 
 import cats.effect.IO
 import callva.config.AppConfig
+import io.circe.parser.parse
 import org.slf4j.LoggerFactory
 
 import java.io.{BufferedReader, InputStream, InputStreamReader}
+import java.net.URI
+import java.net.http.{HttpClient, HttpRequest, HttpResponse}
+import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+import java.util.UUID
 import scala.jdk.CollectionConverters.*
 
 trait SttService {
   def transcribe(audioPath: Path): IO[Either[String, String]]
 }
 
+final class FallbackSttService(primary: SttService, fallback: SttService) extends SttService {
+  private val logger = LoggerFactory.getLogger(getClass)
+  override def transcribe(audioPath: Path): IO[Either[String, String]] =
+    primary.transcribe(audioPath).flatMap {
+      case ok @ Right(_) => IO.pure(ok)
+      case Left(err) =>
+        logger.warn(s"stt_primary_failed fallback=true error=$err")
+        fallback.transcribe(audioPath)
+    }
+}
+
+final class AudioServiceSttService(config: AppConfig) extends SttService {
+  private val logger = LoggerFactory.getLogger(getClass)
+  private val client = HttpClient.newHttpClient()
+
+  override def transcribe(audioPath: Path): IO[Either[String, String]] = IO.blocking {
+    val boundary = s"----CallvaAudioService${UUID.randomUUID().toString.replace("-", "")}"
+    val audioBytes = java.nio.file.Files.readAllBytes(audioPath)
+
+    val start =
+      s"--$boundary\r\n" +
+        "Content-Disposition: form-data; name=\"audio\"; filename=\"input.webm\"\r\n" +
+        "Content-Type: audio/webm\r\n\r\n"
+    val end = s"\r\n--$boundary--\r\n"
+    val body = start.getBytes(StandardCharsets.UTF_8) ++ audioBytes ++ end.getBytes(StandardCharsets.UTF_8)
+
+    val req = HttpRequest.newBuilder()
+      .uri(URI.create(s"${config.audioServiceBaseUrl}/asr"))
+      .header("Content-Type", s"multipart/form-data; boundary=$boundary")
+      .POST(HttpRequest.BodyPublishers.ofByteArray(body))
+      .build()
+
+    val resp = client.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+    if (resp.statusCode() / 100 != 2) {
+      Left(s"audio-service returned status ${resp.statusCode()}: ${resp.body().take(300)}")
+    } else {
+      parse(resp.body()).toOption
+        .flatMap(_.hcursor.get[String]("transcript").toOption)
+        .filter(_.nonEmpty)
+        .toRight("audio-service returned empty transcript")
+    }
+  }.handleError { e =>
+    logger.warn(s"stt_audio_service_exception error=${e.getMessage}")
+    Left(s"audio-service exception: ${e.getMessage}")
+  }
+}
+
 final class ShellSttService(config: AppConfig) extends SttService {
   private val logger = LoggerFactory.getLogger(getClass)
 
   override def transcribe(audioPath: Path): IO[Either[String, String]] = IO.blocking {
-    config.sttMode.toLowerCase match {
-      case "disabled" => Left("STT_MODE is disabled")
-      case "faster-whisper" | "whispercpp" | "whisper-cpp" =>
-        val cmd = renderCommand(config.sttCommand, audioPath)
-        logger.info(s"stt_command_start mode=${config.sttMode} cmd='${cmd.mkString(" ")}'")
-        runCommand(cmd, config.sttTimeoutSeconds)
-      case other => Left(s"Unsupported STT_MODE: $other")
-    }
+    val cmd = renderCommand(config.sttCommand, audioPath)
+    logger.info(s"stt_command_start mode=shell cmd='${cmd.mkString(" ")}'")
+    runCommand(cmd, config.sttTimeoutSeconds)
   }
 
   private def renderCommand(template: String, inputPath: Path): List[String] =
