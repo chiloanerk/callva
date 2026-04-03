@@ -10,6 +10,7 @@ import java.net.URI
 import java.net.http.{HttpClient, HttpRequest, HttpResponse}
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
+import java.time.Duration
 import java.util.concurrent.TimeUnit
 import java.util.UUID
 import scala.jdk.CollectionConverters.*
@@ -31,7 +32,10 @@ final class FallbackSttService(primary: SttService, fallback: SttService) extend
 
 final class AudioServiceSttService(config: AppConfig) extends SttService {
   private val logger = LoggerFactory.getLogger(getClass)
-  private val client = HttpClient.newHttpClient()
+  private val client = HttpClient
+    .newBuilder()
+    .connectTimeout(Duration.ofSeconds(math.max(2, config.sttTimeoutSeconds / 3)))
+    .build()
 
   override def transcribe(audioPath: Path): IO[Either[String, String]] = IO.blocking {
     val boundary = s"----CallvaAudioService${UUID.randomUUID().toString.replace("-", "")}"
@@ -47,6 +51,7 @@ final class AudioServiceSttService(config: AppConfig) extends SttService {
     val req = HttpRequest.newBuilder()
       .uri(URI.create(s"${config.audioServiceBaseUrl}/asr"))
       .header("Content-Type", s"multipart/form-data; boundary=$boundary")
+      .timeout(Duration.ofSeconds(config.sttTimeoutSeconds.toLong))
       .POST(HttpRequest.BodyPublishers.ofByteArray(body))
       .build()
 

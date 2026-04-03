@@ -16,7 +16,6 @@ import org.http4s.server.middleware.CORS
 import org.slf4j.LoggerFactory
 
 import java.nio.file.Files
-import scala.concurrent.duration.*
 import scala.util.Random
 
 final case class HealthResponse(
@@ -111,10 +110,6 @@ final class ApiRoutes(config: AppConfig, db: Database, kb: KbService, agent: Age
             (filePart.body.through(fs2.io.file.Files[IO].writeAll(fs2.io.file.Path.fromNioPath(tmpPath))).compile.drain *>
               stt
                 .transcribe(tmpPath)
-                .timeoutTo(
-                  config.sttTimeoutSeconds.seconds,
-                  IO.pure(Left(s"STT timed out after ${config.sttTimeoutSeconds} seconds"))
-                )
                 .flatMap {
                   case Right(text) =>
                     logger.info(s"transcribe_done chars=${text.length}")

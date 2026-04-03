@@ -18,10 +18,26 @@ warnings.filterwarnings("ignore", message=r"In 2\.9, this function's implementat
 
 
 HF_REPO = os.environ.get("LIQUID_AUDIO_MODEL", "LiquidAI/LFM2.5-Audio-1.5B")
-DEVICE = os.environ.get("LIQUID_AUDIO_DEVICE", "cpu")
+DEVICE = os.environ.get("LIQUID_AUDIO_DEVICE", "auto")
 AUDIO_OUT_DIR = Path(os.environ.get("AUDIO_OUT_DIR", "./generated-audio"))
 AUDIO_OUT_DIR.mkdir(parents=True, exist_ok=True)
-CHAT_DTYPE = torch.float32 if str(DEVICE).startswith("cpu") else torch.bfloat16
+
+TTS_MAX_NEW_TOKENS = int(os.environ.get("TTS_MAX_NEW_TOKENS", "220"))
+TTS_AUDIO_TOP_K = int(os.environ.get("TTS_AUDIO_TOP_K", "24"))
+TTS_AUDIO_TEMPERATURE = float(os.environ.get("TTS_AUDIO_TEMPERATURE", "0.7"))
+TTS_MAX_INPUT_CHARS = int(os.environ.get("TTS_MAX_INPUT_CHARS", "280"))
+
+
+def resolve_device() -> str:
+    if DEVICE == "auto":
+        if torch.backends.mps.is_available():
+            return "mps"
+        return "cpu"
+    return DEVICE
+
+
+RUNTIME_DEVICE = resolve_device()
+CHAT_DTYPE = torch.float32 if str(RUNTIME_DEVICE).startswith("cpu") else torch.float16
 
 app = FastAPI(title="Callva Audio Service", version="0.1.0")
 
@@ -32,9 +48,9 @@ _model = None
 def get_model():
     global _processor, _model
     if _processor is None or _model is None:
-        model_dtype = torch.float32 if str(DEVICE).startswith("cpu") else torch.bfloat16
-        _processor = LFM2AudioProcessor.from_pretrained(HF_REPO, device=DEVICE).eval()
-        _model = LFM2AudioModel.from_pretrained(HF_REPO, device=DEVICE, dtype=model_dtype).eval()
+        model_dtype = torch.float32 if str(RUNTIME_DEVICE).startswith("cpu") else torch.float16
+        _processor = LFM2AudioProcessor.from_pretrained(HF_REPO, device=RUNTIME_DEVICE).eval()
+        _model = LFM2AudioModel.from_pretrained(HF_REPO, device=RUNTIME_DEVICE, dtype=model_dtype).eval()
     return _processor, _model
 
 
@@ -43,7 +59,10 @@ def health():
     return {
         "status": "ok",
         "model": HF_REPO,
-        "device": DEVICE,
+        "device": RUNTIME_DEVICE,
+        "tts_max_new_tokens": TTS_MAX_NEW_TOKENS,
+        "tts_audio_top_k": TTS_AUDIO_TOP_K,
+        "tts_audio_temperature": TTS_AUDIO_TEMPERATURE,
     }
 
 
@@ -131,14 +150,22 @@ def tts(
         chat.add_text(voice_prompt)
         chat.end_turn()
 
+        tts_text = (text or "").strip()
+        if len(tts_text) > TTS_MAX_INPUT_CHARS:
+            tts_text = tts_text[:TTS_MAX_INPUT_CHARS].rsplit(" ", 1)[0]
         chat.new_turn("user")
-        chat.add_text(text)
+        chat.add_text(tts_text)
         chat.end_turn()
 
         chat.new_turn("assistant")
 
         audio_out = []
-        for t in model.generate_sequential(**chat, max_new_tokens=512, audio_temperature=0.8, audio_top_k=64):
+        for t in model.generate_sequential(
+            **chat,
+            max_new_tokens=TTS_MAX_NEW_TOKENS,
+            audio_temperature=TTS_AUDIO_TEMPERATURE,
+            audio_top_k=TTS_AUDIO_TOP_K,
+        ):
             if t.numel() > 1:
                 audio_out.append(t)
 
